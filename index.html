@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Conferência de Pagamentos — v2</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.14.305/pdf.min.js"></script>
+
+<style>
+  body { font-family: Arial; padding:20px; }
+  h2{margin-top:40px;}
+  table{border-collapse: collapse; margin-top:10px; width:100%;}
+  th,td{border:1px solid #ccc; padding:5px;}
+  .ok{color:green;font-weight:bold;}
+  .not-ok{color:red;font-weight:bold;}
+</style>
+</head>
+
+<body>
+<h1>Conferência de Pagamentos</h1>
+
+<!-- =======================================================
+     SEÇÃO 2 — GERAR NÚMEROS DE GUIA A PARTIR DE NOMES
+     =======================================================-->
+
+<h2>🔎 Segunda Função — Achar CÓDIGOS de GUIA a partir dos NOMES</h2>
+<p>Use quando VOCÊ tiver uma planilha com Nomes MAS sem número de guia.</p>
+<p>O sistema vai procurar os Códigos usando a planilha que já tem Nome + Código.</p>
+
+<!-- PLANILHA COM NOME E CÓDIGO -->
+<label><b>Planilha com nome + código:</b></label>
+<input type="file" id="namesCodesFile" accept=".xlsx" /><br><br>
+
+<!-- PLANILHA SOMENTE COM NOMES / EXAME / VALOR -->
+<label><b>Planilha com nomes (sem códigos):</b></label>
+<input type="file" id="namesOnlyFile" accept=".xlsx" /><br><br>
+
+<button id="processNamesBtn">Associar nomes a códigos</button>
+
+<hr>
+
+<h3>Resultado da Associação:</h3>
+<table id="namesResultTable">
+  <thead>
+    <tr>
+      <th>Nome</th>
+      <th>Códigos de Guia</th>
+      <th>Exame</th>
+      <th>Valor</th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+<div id="totalValor" style="margin-top:10px;font-weight:bold;font-size:18px;"></div>
+
+<button id="exportNamesExcelBtn" disabled>Exportar Excel</button>
+<button id="exportNamesJsonBtn" disabled>Exportar JSON</button>
+
+<script>
+// ---------------- VARIÁVEIS ------------------
+let namesRows = [];         // nome + códigos
+let namesOnlyRows = [];     // nomes sem códigos
+let namesResult = [];       // resultado final
+const namesResultBody = document.querySelector('#namesResultTable tbody');
+const totalValorDiv = document.getElementById('totalValor');
+
+// --- Ler planilha com NOME + CÓDIGO ---
+document.getElementById('namesCodesFile').addEventListener('change', e => {
+    readExcelFile(e.target.files[0]).then(d => namesRows = d);
+});
+
+// --- Ler planilha com somente NOMES ---
+document.getElementById('namesOnlyFile').addEventListener('change', e => {
+    readExcelFile(e.target.files[0]).then(d => namesOnlyRows = d);
+});
+
+// ---------- FUNÇÃO DE LEITURA XLSX ----------
+async function readExcelFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const data = new Uint8Array(e.target.result);
+      const workbook = XLSX.read(data, { type: 'array' });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      resolve(XLSX.utils.sheet_to_json(sheet, { header: 1 })); // MATRIZ
+    };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+// ---------- BOTÃO PRINCIPAL 2ª SEÇÃO ----------
+document.getElementById('processNamesBtn').addEventListener('click', () => {
+  if (!namesRows.length || !namesOnlyRows.length) {
+    alert('Envie as duas planilhas.');
+    return;
+  }
+
+  // --- DETECTAR COLUNA NOME E CÓDIGO ---
+  const header1 = namesRows[0] || [];
+  const colNome_codes = header1.findIndex(h => h && h.toString().toLowerCase().includes('nome'));
+  const colGuia_codes = header1.findIndex(h => h && h.toString().toLowerCase().includes('guia'));
+
+  // --- CALCULAR TABELA NOME->CÓDIGOS ---
+  const mapCodes = new Map();
+  namesRows.slice(1).forEach(row => {
+    const nome = (row[colNome_codes] || '').toString().trim().toLowerCase();
+    const guia = (row[colGuia_codes] || '').toString().trim();
+    if (!mapCodes.has(nome)) mapCodes.set(nome, []);
+    if (guia) mapCodes.get(nome).push(guia);
+  });
+
+  // --- DETECTAR EXAME E VALOR ---
+  const header2 = namesOnlyRows[0] || [];
+  const colNome2  = header2.findIndex(h => h && h.toString().toLowerCase().includes('nome'));
+  const colExame  = header2.findIndex(h => h && h.toString().toLowerCase().includes('exame'));
+  const colValor  = header2.findIndex(h => h && h.toString().toLowerCase().includes('valor'));
+
+  let totalValor = 0;
+  namesResult = [];
+
+  // --- GERAR RESULTADO FINAL ---
+  namesOnlyRows.slice(1).forEach(row => {
+    const nomeOrg = (row[colNome2] || '').toString().trim();
+    const codigos = mapCodes.get(nomeOrg.toLowerCase()) || [];
+    const exame   = row[colExame] || '';
+    const valor   = row[colValor] || '';
+
+    // Somatório automático
+    let valorNum = parseFloat(String(valor).replace(/\./g,'').replace(',','.'));
+    if (!isNaN(valorNum)) totalValor += valorNum;
+
+    namesResult.push({
+      nome: nomeOrg,
+      codigos: codigos.join(', '),
+      exame: exame,
+      valor: valor
+    });
+  });
+
+  // --- EXIBIR NA TABELA ---
+  namesResultBody.innerHTML = '';
+  namesResult.forEach(r => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${r.nome}</td><td>${r.codigos}</td><td>${r.exame}</td><td>${r.valor}</td>`;
+    namesResultBody.appendChild(tr);
+  });
+
+  // --- TOTAL ---
+  totalValorDiv.textContent = "💰 VALOR TOTAL: R$ " + totalValor.toFixed(2).replace('.',',');
+
+  // Habilitar exportação
+  document.getElementById('exportNamesExcelBtn').disabled = false;
+  document.getElementById('exportNamesJsonBtn').disabled = false;
+});
+
+// ----- EXPORTAR EXCEL -----
+document.getElementById('exportNamesExcelBtn').addEventListener('click', () => {
+  const ws = XLSX.utils.json_to_sheet(namesResult);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Resultado");
+  XLSX.writeFile(wb, 'resultado_nome_guia.xlsx');
+});
+
+// ----- EXPORTAR JSON -----
+document.getElementById('exportNamesJsonBtn').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(namesResult, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'resultado_nome_guia.json'; a.click();
+});
+</script>
+
+</body>
+</html>
